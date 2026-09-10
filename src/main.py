@@ -24,7 +24,7 @@ from .tools import (
     datetime_convert, cron_parse,
     diff_text,
 )
-from .middleware import RateLimiter, get_x402_middleware
+from .middleware import RateLimiter, PaymentGateMiddleware, get_x402_middleware
 
 # ---------------------------------------------------------------------------
 # MCP Server (FastMCP — stateless Streamable HTTP)
@@ -140,7 +140,10 @@ def tool_jwt_decode(token: str) -> str:
 # ---------------------------------------------------------------------------
 # REST-only FastAPI app — mounted UNDER the MCP Starlette app
 # ---------------------------------------------------------------------------
-rate_limiter = RateLimiter(free_limit=100, ttl_seconds=86400)
+rate_limiter = RateLimiter(
+    free_limit=int(os.getenv("RATE_LIMIT_FREE", "100")),
+    ttl_seconds=86400,
+)
 x402 = get_x402_middleware()
 
 rest_app = FastAPI(
@@ -151,12 +154,37 @@ rest_app = FastAPI(
     openapi_url="/openapi.json",
 )
 
+
+class PaymentRequired(Exception):
+    """Raised when the free tier is exhausted and no valid payment was given."""
+
+    def __init__(self, response):
+        self.response = response
+
+
+@rest_app.exception_handler(PaymentRequired)
+async def payment_required_handler(request: Request, exc: PaymentRequired):
+    return exc.response
+
+
 async def check_access(request: Request):
-    allowed, remaining, reset_at = rate_limiter.check_limit(request)
-    if not allowed:
-        if x402.check_payment(request):
-            return
-        return x402.create_payment_required_response()
+    """Free-tier rate limit + x402 paywall for REST endpoints.
+
+    Raises PaymentRequired (rendered as an x402 HTTP 402 response) when the
+    caller is over the free-tier limit and did not attach a valid payment.
+    """
+    allowed, _remaining, _reset_at = rate_limiter.check_limit(request)
+    if allowed:
+        return
+    price = x402.price_for()
+    ok, error = x402.verify_payment(request.headers, price)
+    if not ok:
+        resource = f"https://{PUBLIC_HOST}{request.url.path}"
+        raise PaymentRequired(
+            x402.payment_required_response(
+                resource, price, reason=error or "X-PAYMENT header is required"
+            )
+        )
 
 # --- Health & discovery ---
 @rest_app.get("/health")
@@ -518,5 +546,11 @@ async def r_jwt(r: JwtIn): return jwt_decode(r.token)
 from starlette.routing import Mount as StarletteMount
 mcp._custom_starlette_routes.append(StarletteMount("/", app=rest_app))
 
-# The final ASGI app
-app = mcp.streamable_http_app()
+# The final ASGI app, wrapped so MCP tools/call requests are also subject to
+# the free-tier rate limit and the x402 paywall.
+app = PaymentGateMiddleware(
+    mcp.streamable_http_app(),
+    rate_limiter=rate_limiter,
+    x402=x402,
+    public_host=PUBLIC_HOST,
+)

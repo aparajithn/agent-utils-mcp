@@ -84,7 +84,36 @@ OpenAPI docs: https://agent-utils-mcp.onrender.com/docs
 ## Pricing
 
 - **Free tier:** 100 requests per IP per 24 hours
-- **Paid tier:** x402 protocol — $0.001/request in USDC (coming soon)
+- **Paid tier:** x402 protocol — $0.001/request in USDC (Base network)
+
+### Paying with x402
+
+When you exhaust the free tier, the server replies with HTTP 402 carrying
+machine-readable payment requirements (x402 v1). Any x402-aware client pays
+and retries automatically:
+
+```python
+from x402_fetch import x402_fetch  # pip install x402-fetch
+response = x402_fetch("https://agent-utils-mcp.onrender.com/api/v1/hash_generate", method="POST",
+                      body={"text": "hello", "algorithm": "sha256"})
+```
+
+Or attach the payment header yourself: the `X-Payment` header must be a
+base64-encoded JSON envelope containing an EIP-3009 `TransferWithAuthorization`
+(USDC on Base) signed with the payer's EIP-712 key for the exact price,
+addressed to the server's wallet, with an unused nonce. Payments are verified
+cryptographically (signature recovery + amount/recipient/deadline/replay
+checks) before the request is served.
+
+### Payment configuration (environment variables)
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `X402_WALLET_ADDRESS` | *(unset — paywall disabled)* | Wallet that receives payments |
+| `X402_PRICE_MICROUSD` | `1000` ($0.001) | Price per request in USDC atomic units |
+| `X402_NETWORK` / `X402_CHAIN_ID` / `X402_USDC_CONTRACT` | `base` / `8453` / Base USDC | Payment network |
+| `X402_MAX_TIMEOUT_SECONDS` | `60` | Payment validity window |
+| `RATE_LIMIT_FREE` | `100` | Free requests per IP per 24h |
 
 ## Tech Stack
 
