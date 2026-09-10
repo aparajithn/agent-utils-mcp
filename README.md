@@ -115,6 +115,26 @@ checks) before the request is served.
 | `X402_MAX_TIMEOUT_SECONDS` | `60` | Payment validity window |
 | `RATE_LIMIT_FREE` | `100` | Free requests per IP per 24h |
 
+### Collecting revenue (on-chain settlement)
+
+With `X402_SETTLER_PRIVATE_KEY` set, every verified payment is executed
+on-chain within seconds: the EIP-3009 `transferWithAuthorization` is submitted
+to the USDC contract on Base and the USDC moves from the payer to
+`X402_WALLET_ADDRESS`. The settler key does **not** need to be the receiving
+wallet's key — EIP-3009 authorizations can be executed by any address, so a
+dedicated gas-only burner key can do the submitting while the funds land in
+your main wallet. It only needs a small ETH balance on Base for gas.
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `X402_SETTLER_PRIVATE_KEY` | *(unset — verify only, no funds move)* | Key that submits settlement transactions |
+| `X402_RPC_URL` | `https://mainnet.base.org` | Base JSON-RPC endpoint |
+| `X402_SETTLE_MIN_MICROUSD` | `0` (settle each payment immediately) | Batch payments until pending value reaches this |
+
+Failed settlements are retried with exponential backoff; if all retries fail,
+the full payment authorization is written to the logs (CRITICAL) so it can be
+redeemed manually — no payment is silently lost.
+
 ## Tech Stack
 
 - Python 3.11 + FastAPI + MCP SDK (Streamable HTTP)
